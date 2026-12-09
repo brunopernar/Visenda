@@ -5,6 +5,7 @@ import { baseUrl } from "@/lib/base-url";
 import { isFeedLayout, LAYOUT_COOKIE, randomLayout, type FeedLayout, type TrackPage, type ViewLayout } from "@/lib/feed-layout";
 import { listFacetCounts, listItems, listPosts, listUpcoming, toPostView, toView } from "@/lib/queries";
 import { isFormat, isTheme, tagLabel, type TopicRule } from "@/lib/tags";
+import { CITIES, citySlug, ONLINE } from "@/lib/cities";
 import { addDays, dateKey, formatDateLong, isValidDateKey, MONTHS_NOMINATIVE, WEEKDAYS_SHORT, weekdayOfKey, zonedToUtc } from "@/lib/time";
 import { Agenda } from "./Agenda";
 import { IconNext, IconPrev } from "./icons";
@@ -28,8 +29,8 @@ function hrefWith(basePath: string, params: SearchParams, changes: Record<string
 }
 
 /**
- * Feed objava (popis ili kartice) i mjesečni kalendar, s filtrima tema, formata i otvorenih
- * prijava. Stanje filtara je u adresi, pa radi i bez JavaScripta; izgled feeda pamti kolačić.
+ * Feed objava (popis ili kartice) i mjesečni kalendar, s filtrima tema, formata, grada i
+ * otvorenih prijava. Stanje filtara je u adresi, pa radi i bez JavaScripta; izgled feeda pamti kolačić.
  *
  * Ugrađeni kalendar (widget, `external`) ostaje kalendar stavki: događaji i rokovi zasebno,
  * s filtrom "sve / događaji / rokovi".
@@ -68,6 +69,7 @@ export async function CalendarView(props: {
   const theme = isTheme(themeParam) ? themeParam : undefined;
   const format = isFormat(formatParam) ? formatParam : undefined;
   const openOnly = !widget && one(params.prijave) === "otvorene";
+  const cityParam = widget ? undefined : one(params.grad)?.toLowerCase();
 
   // Izgled feeda: izbor iz prekidača, zapamćeni izbor ili nasumična dodjela.
   let layout: FeedLayout = "popis";
@@ -80,16 +82,31 @@ export async function CalendarView(props: {
 
   const [origin, facets] = await Promise.all([
     baseUrl(),
-    widget || props.hideControls ? Promise.resolve({ themes: [], formats: [] }) : listFacetCounts(scope, now),
+    widget || props.hideControls ? Promise.resolve({ themes: [], formats: [], cities: [] }) : listFacetCounts(scope, now),
   ]);
+  // Grad iz adrese ("slavonski-brod" ili "online"): iz gradova s objavama, inače s popisa poznatih.
+  const knownCity = CITIES.find((c) => citySlug(c.name) === cityParam);
+  const cityFacet =
+    facets.cities.find((c) => c.key === cityParam) ??
+    (cityParam === ONLINE ? { key: ONLINE, name: "Online", n: 0 } : knownCity ? { key: cityParam!, name: knownCity.name, n: 0 } : undefined);
+  const city = cityFacet ? (cityFacet.key === ONLINE ? ONLINE : cityFacet.name) : undefined;
+  const shownCities: { key: string; n: number; name: string }[] = facets.cities.slice(0, 15);
+  if (cityFacet && !shownCities.some((c) => c.key === cityFacet.key)) shownCities.push(cityFacet);
   // Odabrana tema ili format ostaju u izborniku i kad trenutno nema objava.
   const shownThemes = facets.themes.slice(0, 12);
   if (theme && !shownThemes.some((t) => t.key === theme)) shownThemes.push({ key: theme, n: 0 });
   const shownFormats = facets.formats.slice(0, 12);
   if (format && !shownFormats.some((t) => t.key === format)) shownFormats.push({ key: format, n: 0 });
 
-  const facetRow = (label: string, param: "tema" | "format", list: { key: string; n: number }[], current: string | undefined, all: string) =>
-    list.length > 1 || current ? (
+  const facetRow = (
+    label: string,
+    param: "tema" | "format" | "grad",
+    list: { key: string; n: number; name?: string }[],
+    current: string | undefined,
+    all: string,
+    minimum = 2,
+  ) =>
+    list.length >= minimum || current ? (
       <div className="chips chips--tags" role="group" aria-label={label}>
         <span className="chips__label" aria-hidden="true">
           {label}
@@ -100,7 +117,7 @@ export async function CalendarView(props: {
         </Link>
         {list.map((t) => (
           <Link key={t.key} className="chip chip--tag" href={hrefWith(basePath, params, { [param]: t.key, dan: null })} aria-current={current === t.key ? "true" : undefined}>
-            {tagLabel(t.key)}
+            {t.name ?? tagLabel(t.key)}
             {t.n ? <span className="chip__n">{t.n}</span> : null}
             <LinkHint />
           </Link>
@@ -168,6 +185,8 @@ export async function CalendarView(props: {
       </div>
       {facetRow("Tema", "tema", shownThemes, theme, "Sve teme")}
       {facetRow("Format", "format", shownFormats, format, "Svi formati")}
+      {/* Grad se nudi i kad postoji samo jedan: izdvaja objave s poznatim gradom. */}
+      {facetRow("Grad", "grad", shownCities, cityFacet?.key, "Svi gradovi", 1)}
     </div>
   );
   const tracker = widget || !props.page ? null : <LayoutTracker layout={viewLayout} page={props.page} />;
@@ -182,7 +201,7 @@ export async function CalendarView(props: {
         </>
       );
     }
-    const posts = await listPosts({ ...scope, theme, format, open: openOnly, limit: props.limit ?? 150 }, now);
+    const posts = await listPosts({ ...scope, theme, format, city, open: openOnly, limit: props.limit ?? 150 }, now);
     return (
       <>
         {tracker}
@@ -212,7 +231,7 @@ export async function CalendarView(props: {
   const cells: string[] = [];
   for (let k = gridStart; k <= gridEnd; k = addDays(k, 1)) cells.push(k);
 
-  const rows = await listItems({ ...scope, kind, theme, format, from: zonedToUtc(gridStart), to: zonedToUtc(addDays(gridEnd, 1)), limit: 400 });
+  const rows = await listItems({ ...scope, kind, theme, format, city, from: zonedToUtc(gridStart), to: zonedToUtc(addDays(gridEnd, 1)), limit: 400 });
   const byDay = new Map<string, typeof rows>();
   for (const r of rows) {
     const start = dateKey(r.startsAt);

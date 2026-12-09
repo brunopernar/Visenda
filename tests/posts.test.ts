@@ -229,3 +229,72 @@ describe("mjerenje izgleda feeda", () => {
     expect(rows[0].visitor).toMatch(/^[0-9a-f]{24}$/);
   });
 });
+
+describe("grad", () => {
+  it("grad od AI-ja, iz mjesta ili zadani grad zajednice; online događaj nema grad", async () => {
+    const c = await withRule();
+    await db.update(communities).set({ city: "Zagreb" }).where(eq(communities.id, c.id));
+    await publish([
+      x({ kind: "event", title: "Predavanje u Splitu", start_date: day(3), location: "FESB, dvorana A", city: "u Splitu" }),
+      x({ kind: "event", title: "Radionica u Rijeci", start_date: day(4), location: "Klub Kvart, Rijeka" }),
+      x({ kind: "event", title: "Smotra na fakultetu", start_date: day(5), location: "Dvorana B, FSB" }),
+      x({ kind: "event", title: "Webinar o stipendijama", start_date: day(6), online_url: "https://meet.example/webinar" }),
+      x({ kind: "deadline", title: "Prijava na predavanje u Splitu", start_date: day(2), event_index: 0 }),
+      x({ kind: "deadline", title: "Stipendija grada", start_date: day(20), format: "prijava" }),
+    ]);
+    const rows = await db.select().from(items);
+    const city = (title: string) => rows.find((r) => r.title === title)!.city;
+    expect(city("Predavanje u Splitu")).toBe("Split");
+    expect(city("Radionica u Rijeci")).toBe("Rijeka");
+    expect(city("Smotra na fakultetu")).toBe("Zagreb"); // zadani grad zajednice
+    expect(city("Webinar o stipendijama")).toBeNull(); // samo online
+    expect(city("Prijava na predavanje u Splitu")).toBe("Split"); // rok preuzima grad događaja
+    expect(city("Stipendija grada")).toBeNull(); // samostalni poziv nema grad
+  });
+
+  it("filtar po gradu i brojevi za izbornik; mjesto u prikazu dobiva grad", async () => {
+    await withRule();
+    await publish([
+      x({ kind: "event", title: "Hackathon Zagreb", start_date: day(3), location: "Dvorana A", city: "Zagreb", registration_url: "https://example.org/h" }),
+      x({ kind: "deadline", title: "Prijava na hackathon", start_date: day(2), event_index: 0 }),
+      x({ kind: "event", title: "Radionica Split", start_date: day(4), location: "FESB, Split" }),
+      x({ kind: "event", title: "Webinar", start_date: day(5), online_url: "https://meet.example/w" }),
+    ]);
+    const { listFacetCounts, listItems } = await import("@/lib/queries");
+    const facets = await listFacetCounts({});
+    expect(facets.cities).toEqual([
+      { key: "split", name: "Split", n: 1 },
+      { key: "zagreb", name: "Zagreb", n: 1 },
+      { key: "online", name: "Online", n: 1 },
+    ]);
+
+    const zagreb = await listPosts({ city: "Zagreb" });
+    expect(zagreb.map((p) => p.item.title)).toEqual(["Hackathon Zagreb"]);
+    // Rok prijave ostaje na kartici događaja.
+    expect(zagreb[0].deadline?.title).toBe("Prijava na hackathon");
+    expect(toPostView(zagreb[0], "https://visenda.example").place).toBe("Dvorana A, Zagreb");
+
+    const online = await listPosts({ city: "online" });
+    expect(online.map((p) => p.item.title)).toEqual(["Webinar"]);
+    // Mjesečni prikaz (stavke): u Zagrebu su i događaj i njegov rok.
+    expect((await listItems({ city: "Zagreb" })).map((r) => r.kind).sort()).toEqual(["deadline", "event"]);
+  });
+
+  it("zadani grad zajednice dopunjuje postojeće događaje bez grada, ne i online", async () => {
+    const c = await withRule();
+    await publish([
+      x({ kind: "event", title: "Smotra", start_date: day(3), location: "Aula" }),
+      x({ kind: "deadline", title: "Prijava na smotru", start_date: day(2), event_index: 0 }),
+      x({ kind: "event", title: "Webinar", start_date: day(4), online_url: "https://meet.example/w" }),
+      x({ kind: "event", title: "Gostovanje", start_date: day(5), location: "Zadar" }),
+    ]);
+    const { applyCommunityCity } = await import("@/lib/pipeline");
+    await applyCommunityCity(c.id, "Zagreb");
+    const rows = await db.select().from(items);
+    const city = (title: string) => rows.find((r) => r.title === title)!.city;
+    expect(city("Smotra")).toBe("Zagreb");
+    expect(city("Prijava na smotru")).toBe("Zagreb");
+    expect(city("Webinar")).toBeNull();
+    expect(city("Gostovanje")).toBe("Zadar"); // grad iz mjesta se ne mijenja
+  });
+});

@@ -40,6 +40,8 @@ const ExtractedItemBase = z.object({
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().transform((v) => v ?? null),
   end_time: z.string().regex(/^\d{2}:\d{2}$/).nullish().transform((v) => v ?? null),
   location: nullable,
+  /** Grad održavanja u nominativu ("Zagreb"); null za online ili nepoznato. Pročisti ga normalizeCity. */
+  city: nullable.optional(),
   online_url: nullable,
   registration_url: nullable,
   organizer: nullable,

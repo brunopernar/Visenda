@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { communities, communityManagers, items, userFollows, userSaved, users, type Community, type User } from "@/db/schema";
-import { adminEmails } from "./config";
+import { adminEmails, emailIn } from "./config";
 import type { GoogleIdentity } from "./google";
 
 /** Tri vrste računa. "organizacija" je korisnik koji upravlja barem jednom zajednicom. */
@@ -13,7 +13,7 @@ const newFeedToken = () => randomBytes(24).toString("base64url");
 /** Prijava: stvara račun pri prvoj prijavi, inače osvježava podatke. Uloga administratora slijedi ADMIN_EMAILS. */
 export async function upsertUser(identity: GoogleIdentity): Promise<User> {
   const db = await getDb();
-  const role = adminEmails().includes(identity.email) ? "admin" : "user";
+  const role = emailIn(identity.email, adminEmails()) ? "admin" : "user";
   const [bySub] = await db.select().from(users).where(eq(users.googleSub, identity.sub));
   if (bySub) {
     const [row] = await db
