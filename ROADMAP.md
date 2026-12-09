@@ -70,6 +70,7 @@ Oznake u tablicama:
 | Mjerenje izgleda: prikazi, posjetitelji, otvaranja, klikovi na prijavu, prelasci; `/admin` → *Izgled feeda* | Lokalno | anonimno, zapisi 90 dana |
 | Teme (9, objava ima 1–2) i formati (11, objava ima jedan, uključujući „Prijava”) | Lokalno | stare oznake prevedene automatski pri migraciji |
 | Filtri: tema, format, otvorene prijave | Lokalno | |
+| Filtar po gradu (`?grad=`), grad u API-ju, zadani grad zajednice | Lokalno | postojeće objave dobivaju grad iz mjesta pri migraciji 0006 |
 | Tematske zajednice: jedna od tema I jedan od formata (npr. „Hackathoni”, „STEM radionice”) | Lokalno | stvara ih administrator |
 | Pretraga zajednica i zahtjev „Zatraži da se pridruži” | Lokalno | mail administratoru za 1., 3., 10., 25. … zahtjev |
 

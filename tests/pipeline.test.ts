@@ -138,6 +138,17 @@ describe("dolazni mail", () => {
     expect(m).toMatchObject({ senderAddress: "okruznica@fsb.unizg.hr", forwardedBy: "hrvoje@gmail.com", subject: "Gostujuće predavanje" });
   });
 
+  it("povjerljivi prosljeđivač s Gmailom prepoznaje se i kad adresa ima točku", async () => {
+    const fwd = mail({
+      from: "Hrvoje <h.rvoje@gmail.com>",
+      subject: "Fwd: Gostujuće predavanje",
+      text: "---------- Forwarded message ---------\nFrom: Okružnica FSB <okruznica@fsb.unizg.hr>\nDate: Mon, 16 Nov 2026\nSubject: Gostujuće predavanje\n\nPredavanje 15. 12. 2026. u 14:15.",
+    });
+    await ingestEmail(fwd, deps());
+    const [m] = await db.select().from(messages);
+    expect(m).toMatchObject({ senderAddress: "okruznica@fsb.unizg.hr", forwardedBy: "h.rvoje@gmail.com" });
+  });
+
   it("proslijeđeni mail od nepoznate adrese vodi se pod tom adresom", async () => {
     const r = await ingestEmail(
       mail({ from: "netko@gmail.com", text: "---------- Forwarded message ---------\nFrom: <dekan@fsb.unizg.hr>\nDate: x\nSubject: y\n\nTekst" }),
@@ -203,6 +214,21 @@ describe("dolazni mail", () => {
 
 describe("izvlačenje prema pravilima (bez AI-ja)", () => {
   const at = new Date("2026-11-16T09:00:00Z");
+  it("grad iz mjesta ili iz izraza \"u Splitu\"; rok prijave dobiva isti grad", async () => {
+    const r1 = await extractWithRules({
+      subject: "Predavanje o robotici",
+      text: "Predavanje će se održati 10. 12. 2026. u 18:00.\nMjesto: Gradska knjižnica, Osijek",
+      receivedAt: at,
+    });
+    expect(r1.items[0]).toMatchObject({ kind: "event", city: "Osijek" });
+    const r2 = await extractWithRules({
+      subject: "Hackathon",
+      text: "Hackathon se održava 20. 2. 2027. u Splitu. Prijave do 1. 2. 2027.",
+      receivedAt: at,
+    });
+    expect(r2.items.map((i) => [i.kind, i.city])).toEqual([["event", "Split"], ["deadline", "Split"]]);
+  });
+
   it("događaj s rokom prijave", async () => {
     const r = await extractWithRules({
       subject: "Fwd: Radionica 3D ispisa",

@@ -6,6 +6,7 @@ import { addEventLinks, type AddLinks } from "./calendar-links";
 import type { IcsItem } from "./ics";
 import { posterUrl } from "./posters";
 import { candidateDomains } from "./sender";
+import { cityFromText, citySlug, fold, ONLINE } from "./cities";
 import { formatOf, isFormat, isTheme, tagLabel, themesOf, topicRule, type TopicRule } from "./tags";
 import { dateKey, formatDateLong, formatDateShort, formatWhen, startOfToday, timeKey } from "./time";
 
@@ -19,6 +20,19 @@ const ts = (d: Date) => sql`${d.toISOString()}::timestamptz`;
 const textArray = (xs: string[]) => sql`ARRAY[${sql.join(xs.map((x) => sql`${x}`), sql`, `)}]::text[]`;
 const overlaps = (xs: string[]) => sql`${items.tags} && ${textArray(xs)}`;
 const hasTag = (x: string) => sql`${x} = ANY(${items.tags})`;
+
+/** Događaj samo online: ima poveznicu, a nema mjesto održavanja. */
+const onlineOnly = () => and(isNotNull(items.onlineUrl), isNull(items.location))!;
+
+/** Uvjet grada: ime grada u nominativu ili ONLINE za događaje samo online. */
+const cityCondition = (city: string) => (city === ONLINE ? onlineOnly() : eq(items.city, city));
+
+/** Mjesto za prikaz: mjesto održavanja s gradom ako ga mjesto ne spominje, inače sam grad. */
+export function placeLabel(r: { location: string | null; city: string | null }): string | null {
+  if (!r.location) return r.city;
+  if (!r.city || cityFromText(r.location) === r.city || fold(r.location).includes(fold(r.city))) return r.location;
+  return `${r.location}, ${r.city}`;
+}
 
 /** Uvjet tematske zajednice: jedna od tema (ako su zadane) I jedan od formata (ako su zadani). */
 function topicCondition(r: TopicRule): SQL | undefined {
@@ -43,7 +57,9 @@ export type ItemView = {
   /** Kratka oznaka vremena u popisu: "14:15", "cijeli dan", "do 12:00" ili "". */
   timeLabel: string;
   when: string;
+  /** Mjesto za prikaz, s gradom ako ga mjesto ne spominje. */
   location: string | null;
+  city: string | null;
   onlineUrl: string | null;
   registrationUrl: string | null;
   organizer: string | null;
@@ -125,7 +141,8 @@ export function toView(r: ItemRow, baseUrl: string, now = new Date()): ItemView 
     dayKey: ongoing ? todayKey : startKey,
     timeLabel,
     when: formatWhen(r),
-    location: r.location,
+    location: placeLabel(r),
+    city: r.city,
     onlineUrl: r.onlineUrl,
     registrationUrl: r.registrationUrl,
     organizer: r.organizer,
@@ -181,7 +198,7 @@ export function toPostView(post: PostRow, baseUrl: string, now = new Date()): Po
     isCall,
     dateLabel,
     timeRange,
-    place: r.location ?? (r.onlineUrl ? "Online" : null),
+    place: placeLabel(r) ?? (r.onlineUrl ? "Online" : null),
     registration,
   };
 }
@@ -198,6 +215,7 @@ const itemColumns = {
   endsAt: items.endsAt,
   allDay: items.allDay,
   location: items.location,
+  city: items.city,
   onlineUrl: items.onlineUrl,
   registrationUrl: items.registrationUrl,
   organizer: items.organizer,
@@ -228,13 +246,15 @@ export type Scope = {
   itemIds?: string[];
 };
 
-/** Suženje feeda: tema, format, samo objave s otvorenom prijavom. */
-export type Facets = { theme?: string; format?: string; open?: boolean };
+/** Suženje feeda: tema, format, grad (ime ili ONLINE), samo objave s otvorenom prijavom. */
+export type Facets = { theme?: string; format?: string; city?: string; open?: boolean };
 
 export type ItemFilter = Scope & {
   kind?: "event" | "deadline";
   theme?: string;
   format?: string;
+  /** Grad u nominativu ili ONLINE. */
+  city?: string;
   /** Stavke koje još traju ili počinju nakon ovog trenutka. */
   from?: Date;
   /** Stavke koje počinju prije ovog trenutka. */
@@ -257,9 +277,10 @@ function scopeCondition(f: Scope): SQL | null | undefined {
   return parts.length === 1 ? parts[0] : or(...parts)!;
 }
 
-const facetConditions = (f: { theme?: string; format?: string }) => [
+const facetConditions = (f: { theme?: string; format?: string; city?: string }) => [
   f.theme && isTheme(f.theme) ? hasTag(f.theme) : undefined,
   f.format && isFormat(f.format) ? hasTag(f.format) : undefined,
+  f.city ? cityCondition(f.city) : undefined,
 ];
 
 /** Opseg za skup zajednica: organizacije po id-u, tematske po pravilima. */
@@ -298,6 +319,7 @@ export function listItems(f: ItemFilter = {}): Promise<ItemRow[]> {
     kind: f.kind,
     theme: f.theme,
     format: f.format,
+    city: f.city,
     from: f.from?.toISOString(),
     to: f.to?.toISOString(),
     limit: f.limit,
@@ -343,7 +365,15 @@ type PostFilterKey = Scope & Facets & { limit?: number; today: string };
 const listPostsCached = cachedQuery("objave", (k: PostFilterKey) => listPostsFresh(k, new Date(k.today)));
 
 export function listPosts(f: PostFilter = {}, now = new Date()): Promise<PostRow[]> {
-  return listPostsCached({ ...scopeKey(f), theme: f.theme, format: f.format, open: f.open || undefined, limit: f.limit, today: startOfToday(now).toISOString() });
+  return listPostsCached({
+    ...scopeKey(f),
+    theme: f.theme,
+    format: f.format,
+    city: f.city,
+    open: f.open || undefined,
+    limit: f.limit,
+    today: startOfToday(now).toISOString(),
+  });
 }
 
 async function listPostsFresh(f: PostFilter, today: Date): Promise<PostRow[]> {
@@ -397,32 +427,49 @@ function upcomingPost(today: Date) {
   );
 }
 
-/** Koliko nadolazećih objava ima koja tema i koji format u opsegu (za filtre). */
-const facetCountsCached = cachedQuery("teme-formati", async (k: Scope & { today: string }) => {
+/** Koliko nadolazećih objava ima koja tema, koji format i koji grad u opsegu (za filtre). */
+const facetCountsCached = cachedQuery("filtri", async (k: Scope & { today: string }) => {
+  const empty = { tags: [] as { key: string; n: number }[], cities: [] as { name: string; n: number }[] };
   const scope = scopeCondition(k);
-  if (scope === null) return [] as { key: string; n: number }[];
+  if (scope === null) return empty;
   const db = await getDb();
   const today = new Date(k.today);
   const rows = await db
-    .select({ tags: items.tags })
+    .select({ tags: items.tags, city: items.city, location: items.location, onlineUrl: items.onlineUrl })
     .from(items)
-    .where(
-      and(
-        eq(items.status, "published"),
-        scope,
-        upcomingPost(today),
-      ),
-    )
+    .where(and(eq(items.status, "published"), scope, upcomingPost(today)))
     .limit(3000);
-  const counts = new Map<string, number>();
-  for (const r of rows) for (const t of r.tags ?? []) counts.set(t, (counts.get(t) ?? 0) + 1);
-  return [...counts].map(([key, n]) => ({ key, n })).sort((a, b) => b.n - a.n || a.key.localeCompare(b.key));
+  const tags = new Map<string, number>();
+  const cities = new Map<string, number>();
+  for (const r of rows) {
+    for (const t of r.tags ?? []) tags.set(t, (tags.get(t) ?? 0) + 1);
+    const city = r.city ?? (r.onlineUrl && !r.location ? ONLINE : null);
+    if (city) cities.set(city, (cities.get(city) ?? 0) + 1);
+  }
+  const byCount = <T extends { n: number }>(a: T & { k: string }, b: T & { k: string }) => b.n - a.n || a.k.localeCompare(b.k, "hr");
+  return {
+    tags: [...tags].map(([key, n]) => ({ key, n, k: key })).sort(byCount).map(({ key, n }) => ({ key, n })),
+    cities: [...cities].map(([name, n]) => ({ name, n, k: name })).sort(byCount).map(({ name, n }) => ({ name, n })),
+  };
 });
 
-/** Broj nadolazećih objava po temi i formatu. */
-export async function listFacetCounts(f: Scope, now = new Date()): Promise<{ themes: { key: string; n: number }[]; formats: { key: string; n: number }[] }> {
+export type CityFacet = { key: string; name: string; n: number };
+
+/** Broj nadolazećih objava po temi, formatu i gradu. Grad ima ključ za adresu ("slavonski-brod", "online"). */
+export async function listFacetCounts(
+  f: Scope,
+  now = new Date(),
+): Promise<{ themes: { key: string; n: number }[]; formats: { key: string; n: number }[]; cities: CityFacet[] }> {
   const all = await facetCountsCached({ ...scopeKey(f), today: startOfToday(now).toISOString() });
-  return { themes: all.filter((t) => isTheme(t.key)), formats: all.filter((t) => isFormat(t.key)) };
+  return {
+    themes: all.tags.filter((t) => isTheme(t.key)),
+    formats: all.tags.filter((t) => isFormat(t.key)),
+    // Online je uvijek zadnji, iza pravih gradova.
+    cities: [
+      ...all.cities.filter((c) => c.name !== ONLINE).map((c) => ({ key: citySlug(c.name), name: c.name, n: c.n })),
+      ...all.cities.filter((c) => c.name === ONLINE).map((c) => ({ key: ONLINE, name: "Online", n: c.n })),
+    ],
+  };
 }
 
 /** Rok prijave vezan uz događaj (za stranicu događaja). */

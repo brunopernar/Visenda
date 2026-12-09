@@ -7,6 +7,32 @@ export const TZ = "Europe/Zagreb";
 
 export const isProd = process.env.NODE_ENV === "production";
 
+/** Radi li aplikacija na hostingu (Netlify, Vercel ili njihove funkcije na AWS Lambdi). */
+export function isHosted(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(env.NETLIFY || env.VERCEL || env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
+/**
+ * Adresa za usporedbu. Gmail ne razlikuje točke ni dodatak iza "+" u imenu, pa su
+ * bruno.pernar9@gmail.com, brunopernar9@gmail.com i brunopernar9+visenda@gmail.com isti sandučić.
+ */
+export function canonicalEmail(address: string): string {
+  const a = address.trim().toLowerCase();
+  const at = a.lastIndexOf("@");
+  if (at < 1) return a;
+  let local = a.slice(0, at);
+  let domain = a.slice(at + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") local = local.split("+")[0].replace(/\./g, "");
+  return `${local}@${domain}`;
+}
+
+/** Je li adresa na popisu (s Gmail pravilima iz canonicalEmail). */
+export function emailIn(address: string, emails: string[]): boolean {
+  const wanted = canonicalEmail(address);
+  return emails.some((e) => canonicalEmail(e) === wanted);
+}
+
 function list(value: string | undefined): string[] {
   return (value ?? "")
     .split(",")

@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, createVerify, randomBytes, type JsonWebKey } from "node:crypto";
 import { sign, safeEqual } from "./tokens";
+import { isHosted } from "./config";
 
 /**
  * Prijava putem Googlea (OpenID Connect, tok s autorizacijskim kodom i PKCE-om), bez vanjskih
@@ -22,7 +23,7 @@ const GOOGLE: Endpoints = {
  */
 function endpoints(): Endpoints {
   const test = process.env.OIDC_TEST_ISSUER;
-  const hosted = process.env.NETLIFY || process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME;
+  const hosted = isHosted();
   if (test && !hosted && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(test)) {
     return { issuer: [test], authorize: `${test}/authorize`, token: `${test}/token`, jwks: `${test}/jwks` };
   }

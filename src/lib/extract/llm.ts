@@ -17,6 +17,7 @@ Pravila:
 - Ako vrijeme nije navedeno, start_time ostavi null. Za rok bez vremena start_time je null (vrijedi do kraja dana).
 - Za višednevni događaj postavi end_date; end_time samo ako je naveden.
 - Ne izmišljaj mjesta, poveznice ni vremena. Nepoznato je null. Poveznice prepiši točno kako pišu u mailu.
+- city: grad u kojem se događaj održava, u nominativu (Zagreb, Split, Slavonski Brod), iz mjesta, adrese ili teksta maila. Ako je događaj samo online ili grad nije jasan, null. Rok prijave na događaj ima grad tog događaja; poziv bez događaja (stipendija, natječaj) ima null.
 - title: najviše 90 znakova, bez "Fwd:" i sličnog, bez datuma. summary: jedna do dvije rečenice, najviše 280 znakova. description: sve korisne pojedinosti za posjetitelja (tko, što, za koga, kako se prijaviti), običan tekst, bez pozdrava i potpisa.
 - Piši jezikom maila. Ukloni osobne brojeve telefona i potpise, osim službenog kontakta za događaj.
 - Proslijeđeni mail obradi prema izvornoj poruci, ne prema bilješci onoga tko prosljeđuje.
@@ -46,6 +47,7 @@ const TOOL = {
             end_date: { type: ["string", "null"] },
             end_time: { type: ["string", "null"] },
             location: { type: ["string", "null"] },
+            city: { type: ["string", "null"], description: "Grad održavanja u nominativu, npr. Zagreb; null za online ili nepoznato." },
             online_url: { type: ["string", "null"] },
             registration_url: { type: ["string", "null"] },
             organizer: { type: ["string", "null"] },

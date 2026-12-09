@@ -63,6 +63,8 @@ test("plakat iz privitka maila prikazuje se na kartici objave", async ({ request
   const img = card.locator("img.post__poster");
   await expect(img).toBeVisible();
   await expect(img).toHaveAttribute("src", /^\/plakat\/[0-9a-f-]{36}$/);
+  // Plakat se učitava lijeno (loading="lazy"): preglednik ga dohvati tek kad je kartica blizu ekrana.
+  await img.scrollIntoViewIfNeeded();
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
   await expect(card.getByRole("link", { name: "Prijavi se" })).toHaveAttribute("href", "https://example.org/prijava-smotra");
 });
