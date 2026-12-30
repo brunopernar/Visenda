@@ -1,3 +1,5 @@
+import { onCloudflare } from "./platform";
+
 /**
  * Predmemorija javnih upita. Kalendar se čita puno češće nego što se mijenja, pa se rezultati
  * upita pamte i odmah poništavaju kad se nešto objavi, sakrije ili promijeni. Time većina
@@ -22,7 +24,11 @@ function namespace(): string {
   return h.toString(36);
 }
 
-const inNext = Boolean(process.env.NEXT_RUNTIME) && process.env.VISENDA_CACHE !== "0";
+/**
+ * Na Cloudflareu je predmemorija isključena: svaka instanca imala bi svoju, pa bi netko još do dvije
+ * minute vidio staro stanje. Poslužitelj je ondje smješten uz bazu, pa je izravan upit dovoljno brz.
+ */
+const inNext = Boolean(process.env.NEXT_RUNTIME) && process.env.VISENDA_CACHE !== "0" && !onCloudflare();
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 

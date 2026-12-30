@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, not, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, not, or, sql } from "drizzle-orm";
 import { getDb, type Db } from "@/db";
 import { items as itemsTable } from "@/db/schema";
 import { communities, communityRequests, items, messageFiles, messages, senderRules, type Community, type CommunityRequest, type Message, type NewItem } from "@/db/schema";
@@ -360,7 +360,8 @@ export async function processMessage(messageId: string, deps: PipelineDeps = {},
   if (!message) return { status: "failed", itemIds: [], error: "Poruka ne postoji." };
   if (!message.communityId) return { status: message.status, itemIds: [], error: "Poruka još nema zajednicu." };
 
-  await db.update(messages).set({ status: "processing", error: null }).where(eq(messages.id, messageId));
+  // Dok obrada traje, processedAt je vrijeme početka: po njemu se prepoznaje prekinuta obrada.
+  await db.update(messages).set({ status: "processing", error: null, processedAt: new Date() }).where(eq(messages.id, messageId));
   const [community] = await db.select().from(communities).where(eq(communities.id, message.communityId));
   try {
     let attachments: Attachment[] = [];
@@ -545,7 +546,7 @@ export async function approveRequest(
 
   const waiting = await db
     .update(messages)
-    .set({ communityId: community.id, status: "processing" })
+    .set({ communityId: community.id, status: "processing", processedAt: new Date() })
     .where(and(eq(messages.requestId, requestId), eq(messages.status, "pending_community")))
     .returning({ id: messages.id });
 
@@ -567,6 +568,35 @@ export async function approveRequest(
   const processed: ProcessResult[] = [];
   for (const m of waiting) processed.push(await processMessage(m.id, deps, { notify: true }));
   return { community, published: processed.reduce((n, p) => n + p.itemIds.length, 0), processed, deferred: 0 };
+}
+
+/** Nakon koliko se obrada smatra prekinutom. Cloudflare rad nakon odgovora prekida već nakon 30 s. */
+const STUCK_AFTER_MS = 3 * 60_000;
+
+/**
+ * Dovršava mailove čija je obrada prekinuta (npr. puno mailova na čekanju pri potvrdi zajednice).
+ * Pokreće se zakazano. Svaki se mail prije obrade preuzme, pa ga dva pokretanja ne obrade dvaput.
+ */
+export async function finishStuckMessages(deps: PipelineDeps = {}, limit = 10, now = new Date()): Promise<number> {
+  const db = await getDb();
+  const stuck = and(
+    eq(messages.status, "processing"),
+    isNotNull(messages.communityId),
+    lt(sql`coalesce(${messages.processedAt}, ${messages.createdAt})`, new Date(now.getTime() - STUCK_AFTER_MS).toISOString()),
+  );
+  const rows = await db.select({ id: messages.id }).from(messages).where(stuck).orderBy(messages.createdAt).limit(limit);
+  let done = 0;
+  for (const { id } of rows) {
+    const [claimed] = await db.update(messages).set({ processedAt: new Date() }).where(and(eq(messages.id, id), stuck)).returning({ id: messages.id });
+    if (!claimed) continue;
+    try {
+      await processMessage(id, deps, { notify: true });
+      done++;
+    } catch (e) {
+      console.error("Prekinuta obrada nije dovršena", id, e);
+    }
+  }
+  return done;
 }
 
 /** Odbijanje: pošiljatelj ostaje zapisan kao odbijen, pa se budući mailovi ne obrađuju. */

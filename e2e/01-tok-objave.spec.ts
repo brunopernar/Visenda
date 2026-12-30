@@ -7,9 +7,9 @@ import { ADMIN_PASSWORD, future, LECTURE, loginAdmin, ORG, sendMail, TOPIC, WORK
  */
 test.describe.configure({ mode: "serial" });
 
-test("testno okruženje je izolirano (ugrađena baza, bez AI-ja)", async ({ request }) => {
+test("testno okruženje je izolirano (testna baza, bez AI-ja)", async ({ request }) => {
   const health = await (await request.get("/api/health")).json();
-  expect(health).toMatchObject({ ok: true, pogon: "pglite", izvlacenje: "pravila" });
+  expect(health).toMatchObject({ ok: true, ...(process.env.E2E_CLOUDFLARE ? { posluzitelj: "cloudflare", pogon: "postgres" } : { posluzitelj: "node", pogon: "pglite" }), izvlacenje: "pravila" });
 });
 
 test("prazan sustav: naslovnica objašnjava kako nastaje zajednica", async ({ page }) => {

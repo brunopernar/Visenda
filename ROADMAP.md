@@ -1,6 +1,6 @@
 # Visenda: stanje i plan
 
-Stanje: 28. 11. 2026. Objavljeno na https://rokovnikhr.netlify.app (Netlify + Supabase + Resend + Claude API). Nakon promjene imena na Netlifyju adresa je https://visenda.netlify.app (DEPLOY.md, korak 8).
+Stanje: 30. 12. 2026. Domena je visenda.eu. Stranica na Netlifyju je pauzirana (potrošena kvota). Izdanje za Cloudflare je spremno i čeka prvu objavu (DEPLOY.md, korak 4).
 
 **Ime:** Visenda, lat. „ono što vrijedi posjetiti” (ranije Rokovnik, prije toga Publish.me).
 
@@ -25,7 +25,7 @@ Oznake u tablicama:
 | Primanje maila (Resend webhook, potpis) | Produkcija | adresa za objave na Resendovoj domeni (`INBOUND_ADDRESS`) |
 | Svrstavanje u zajednicu po domeni pošiljatelja | Produkcija | javni servisi (gmail…) vežu se uz točnu adresu |
 | Zahtjev za novu zajednicu i potvrda jednim klikom | Produkcija | iz administracije ili poveznicom iz maila |
-| Potvrda je trenutna, obrada ide u pozadini | Lokalno | na Netlifyju provjeriti da mail prijeđe iz „u obradi” u „objavljeno” |
+| Potvrda je trenutna, obrada ide u pozadini | Lokalno | na Cloudflareu provjeriti da mail prijeđe iz „u obradi” u „objavljeno” |
 | AI čitanje (Claude), događaj + rok iz jednog maila | Produkcija | isprobano na testnom mailu, ne na pravim okružnicama |
 | Gemini kao drugi pružatelj (`LLM_PROVIDER`) | Lokalno | pravi poziv nije isproban (nema ključa) |
 | Čitanje bez AI-ja (pravila) | Lokalno | za razvoj i testove |
@@ -94,8 +94,9 @@ Oznake u tablicama:
 | Baza na Supabaseu, migracije pri deployu, RLS na svim tablicama | Produkcija | |
 | Predmemorija javnih upita s poništavanjem pri objavi | Lokalno | drugo otvaranje stranice: 0 upita prema bazi |
 | Traka napretka pri navigaciji, gumbi s trenutnom reakcijom | Lokalno | |
-| Keepalive (GitHub Actions) | Lokalno | treba varijablu `SITE_URL` u GitHubu |
-| Testovi: 88 testova logike, 73 testa u pregledniku, smoke provjera | Lokalno | `pnpm test`, `pnpm test:e2e`, `pnpm smoke <adresa>` |
+| Izdanje za Cloudflare Workers (Hyperdrive, Cloudflare Images, zakazani posao) | Lokalno | svi testovi prolaze u Cloudflareovu okruženju; čeka prvu objavu |
+| Prekinuta obrada mailova dovršava se sama (svakih 5 minuta) | Lokalno | usput drži bazu budnom |
+| Testovi: 105 testova logike, 75 testova u pregledniku, smoke provjera | Lokalno | `pnpm test`, `pnpm test:e2e`, `pnpm test:e2e:cf` (Cloudflare), `pnpm smoke <adresa>` |
 | Test točnosti čitanja: 27 mailova, 36 stavki | Lokalno | `pnpm tocnost`; osnovna razina bez AI-ja 53 % stavki, AI još nije izmjeren |
 | CI na GitHubu (lint, tipovi, testovi, build, e2e) | Lokalno | |
 
@@ -110,16 +111,16 @@ Mjerenje je pokazalo da sama aplikacija nije spora: poslužitelj stranicu složi
 
 Napravljeno: predmemorija upita s trenutnim poništavanjem (1., 3.), usporedni upiti, isključen suvišni prefetch (4.), keepalive (2.), indeks za kalendar zajednice, traka napretka i gumbi koji odmah reagiraju.
 
-**Ostaje na tebi (najveći preostali dobitak):** premjestiti funkcije u Frankfurt i uključiti keepalive. Koraci su u [DEPLOY.md](DEPLOY.md), odjeljak „Brzina”. Stvarni učinak izmjeri s `pnpm smoke https://visenda.netlify.app` prije i poslije.
+**Prelaskom na Cloudflare** aplikacija radi uz bazu (Frankfurt), nema hladnog starta od 2 s, a predmemorija upita više nije potrebna. Učinak izmjeri s `pnpm smoke https://visenda.eu`.
 
 ## Što još treba
 
 ### Sada (tvoji koraci)
 
-1. **Promjena imena na vanjskim uslugama** (DEPLOY.md, korak 8): Netlify, odmah zatim webhook u Resendu, `APP_URL`, GitHub.
-2. **Google prijava** (DEPLOY.md, korak 7) i `APP_URL` na Netlifyju.
+1. **Prelazak na Cloudflare** (DEPLOY.md, korak 4): prva objava, plan Workers Paid, domena.
+2. **Google prijava** (DEPLOY.md, korak 7).
 3. **Test točnosti**: `pnpm tocnost` (izravno), zatim `pnpm tocnost posalji` i `provjeri` na objavljenoj stranici. Ako je točnost slaba na nekoj vrsti mailova, popravljamo upute AI-ju i ponavljamo.
-4. **Regija funkcija i keepalive** (DEPLOY.md, „Brzina”).
+4. **Izmjeri brzinu** nakon prelaska: `pnpm smoke https://visenda.eu`.
 5. **Stvori prve tematske zajednice** u `/admin` → *Tematske zajednice* (npr. „Hackathoni” = format Hackathon, „Prijave i stipendije” = format Prijava, „STEM” = tema STEM).
    Zatim pošalji probni mail s plakatom (JPG ili PNG) i provjeri karticu u izgledu Objave.
 6. **Provjeri DMARC domene `fsb.unizg.hr`.** Ako ga nema, okružnice poslane izravno s FSB-a čekat će ručnu odluku; tada za tu zajednicu uključi blažu provjeru ili ih prosljeđuj sa svoje adrese.
@@ -198,5 +199,5 @@ Prijava se odvija na obrascu organizatora, pa je Visenda ne vidi. Mogućnosti, o
 
 - Widget prikazuje jednu zajednicu (više zajednica u jednom widgetu nije potrebno) i i dalje radi sa zasebnim stavkama (događaji i rokovi), a ne s objavama.
 - Lažni Google za testove radi samo lokalno; prava prijava ne može se automatski testirati bez Google računa.
-- Besplatni Supabase pauzira bazu nakon 7 dana bez prometa (keepalive to sprječava).
+- Besplatni Supabase pauzira bazu nakon 7 dana bez prometa (zakazani posao na Cloudflareu to sprječava).
 - Obrada jednog maila traje nekoliko sekundi (AI); s velikim PDF-om dulje.

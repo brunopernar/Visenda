@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:all": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e",
@@ -16,31 +16,45 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.ts",
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed.ts",
-    "mail:test": "tsx scripts/send-test-mail.ts"
+    "mail:test": "tsx scripts/send-test-mail.ts",
+    "build:cf": "vite build",
+    "start:cf": "vite preview",
+    "test:e2e:cf": "playwright test --config playwright.cloudflare.config.ts",
+    "cf:objavi": "tsx scripts/cloudflare.ts",
+    "cf:ci": "tsx scripts/migrate.ts --obavezno && vinext-cloudflare deploy"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",
     "@fontsource-variable/archivo": "^5.3.0",
+    "@vinext/cloudflare": "^1.5.1",
     "drizzle-orm": "^0.45.4",
     "next": "16.4.6",
     "postgres": "^4.1.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-server-dom-webpack": "^19.3.1",
     "sharp": "0.35.5",
+    "vinext": "^1.4.9",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
     "@playwright/test": "^1.65.1",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6.4.0",
+    "@vitejs/plugin-rsc": "^0.5.41",
+    "cf": "^1.4.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tsx": "^4.23.15",
     "typescript": "^5",
+    "vite": "^8.3.8",
     "vitest": "^5.1.0"
   },
   "packageManager": "pnpm@10.28.0",
-  "description": "Visenda: ono što vrijedi posjetiti. Događaji i rokovi zajednica na jednom mjestu; objava slanjem maila."
+  "description": "Visenda: ono što vrijedi posjetiti. Događaji i rokovi zajednica na jednom mjestu; objava slanjem maila.",
+  "type": "module"
 }

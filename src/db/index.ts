@@ -2,6 +2,8 @@ import path from "node:path";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "./schema";
 import { isHosted } from "../lib/config";
+import { databaseUrl } from "@/db/url";
+import { currentDbScope } from "./request-scope";
 
 const NO_DATABASE = "DATABASE_URL nije postavljen. Produkcija treba pravu Postgres bazu.";
 
@@ -19,7 +21,7 @@ holder.__visendaDb ??= {};
 const migrationsFolder = path.join(process.cwd(), "drizzle");
 
 async function create(): Promise<Db> {
-  const url = process.env.DATABASE_URL;
+  const url = databaseUrl();
   if (url) {
     const { default: postgres } = await import("postgres");
     const { drizzle } = await import("drizzle-orm/postgres-js");
@@ -64,11 +66,12 @@ async function create(): Promise<Db> {
 
 /** Koji pogon baze radi: pravi Postgres ili ugrađeni PGlite (razvoj i testovi). */
 export function dbDriver(): "postgres" | "pglite" {
-  return process.env.DATABASE_URL ? "postgres" : "pglite";
+  return databaseUrl() ? "postgres" : "pglite";
 }
 
 export function getDb(): Promise<Db> {
-  const h = holder.__visendaDb!;
+  // Na Cloudflareu veza pripada zahtjevu, a drugdje cijelom procesu.
+  const h: Holder = currentDbScope() ?? holder.__visendaDb!;
   h.promise ??= create().catch((e) => {
     h.promise = undefined;
     throw e;

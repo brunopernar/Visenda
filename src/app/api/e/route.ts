@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { FEED_EVENT_KINDS, recordFeedEvent } from "@/lib/feed-stats";
 import { TRACK_PAGES } from "@/lib/feed-layout";
+import { clientIp } from "@/lib/platform";
 import { allow } from "@/lib/ratelimit";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
     if (!parsed.success) return done;
     const userAgent = request.headers.get("user-agent") ?? "";
     if (!userAgent || BOT.test(userAgent)) return done;
-    const ip = (request.headers.get("x-nf-client-connection-ip") ?? request.headers.get("x-forwarded-for") ?? "lokalno").split(",")[0].trim();
+    const ip = clientIp(request.headers);
     if (!(await allow(`e:${ip}`, 300, 3600))) return done;
     const b = parsed.data;
     await recordFeedEvent(

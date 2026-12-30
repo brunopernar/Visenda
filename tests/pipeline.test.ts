@@ -6,7 +6,7 @@ import { extractWithRules } from "@/lib/extract/heuristic";
 import type { Extractor } from "@/lib/extract/types";
 import type { FeedbackInput } from "@/lib/feedback";
 import { buildFeedback } from "@/lib/feedback";
-import { approveRequest, discardMessage, ingestEmail, processMessage, rejectRequest, releaseMessage, type InboundEmail, type PipelineDeps } from "@/lib/pipeline";
+import { approveRequest, discardMessage, ingestEmail, finishStuckMessages, processMessage, rejectRequest, releaseMessage, type InboundEmail, type PipelineDeps } from "@/lib/pipeline";
 import { senderVerdict } from "@/lib/sender-auth";
 import { dateKey, timeKey } from "@/lib/time";
 
@@ -367,5 +367,25 @@ describe("povratna poruka objavitelju", () => {
     expect(buildFeedback(feedback[0])!.text).toContain("nismo pronašli datum");
     await processMessage(empty.messageId, deps());
     expect(feedback).toHaveLength(1);
+  });
+});
+
+describe("prekinuta obrada", () => {
+  it("dovršava samo mailove čija je obrada zapela, i to jednom", async () => {
+    const first = await ingestEmail(mail(), deps());
+    await ingestEmail(mail({ text: "Drugi mail." }), deps());
+    // Potvrda čiji se pozadinski rad nikad ne izvrši, kao kad ga poslužitelj prekine.
+    const approved = await approveRequest(first.requestId!, { defer: () => {} }, deps());
+    expect(approved?.deferred).toBe(2);
+    feedback.length = 0;
+
+    // Odmah nakon potvrde obrada još smije trajati.
+    expect(await finishStuckMessages(deps())).toBe(0);
+
+    const later = new Date(Date.now() + 4 * 60_000);
+    expect(await finishStuckMessages(deps(), 10, later)).toBe(2);
+    expect((await db.select().from(messages)).every((m) => m.status === "published")).toBe(true);
+    expect(feedback).toHaveLength(2);
+    expect(await finishStuckMessages(deps(), 10, later)).toBe(0);
   });
 });

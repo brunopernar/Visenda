@@ -1,3 +1,5 @@
+import { isTestBuild, onCloudflare } from "./platform";
+
 /** Ime sustava, na jednom mjestu. Latinski: „ono što vrijedi posjetiti”. */
 export const APP_NAME = "Visenda";
 /** Padeži imena za tekstove: „administrator Visende”, „na Visendi”, „u Visendu”. */
@@ -7,9 +9,9 @@ export const TZ = "Europe/Zagreb";
 
 export const isProd = process.env.NODE_ENV === "production";
 
-/** Radi li aplikacija na hostingu (Netlify, Vercel ili njihove funkcije na AWS Lambdi). */
+/** Radi li aplikacija na hostingu (Cloudflare, Netlify, Vercel ili njihove funkcije na AWS Lambdi). */
 export function isHosted(env: Record<string, string | undefined> = process.env): boolean {
-  return Boolean(env.NETLIFY || env.VERCEL || env.AWS_LAMBDA_FUNCTION_NAME);
+  return Boolean(env.NETLIFY || env.VERCEL || env.AWS_LAMBDA_FUNCTION_NAME) || (onCloudflare() && !isTestBuild());
 }
 
 /**
