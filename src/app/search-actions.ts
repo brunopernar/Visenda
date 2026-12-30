@@ -5,6 +5,7 @@ import { audit } from "@/lib/audit";
 import { currentUser } from "@/lib/auth";
 import { baseUrl } from "@/lib/base-url";
 import { requestOrganization, type OrgRequestResult } from "@/lib/org-requests";
+import { clientIp } from "@/lib/platform";
 import { allow } from "@/lib/ratelimit";
 
 export type OrgRequestActionResult = OrgRequestResult | { ok: false; reason: "limit" };
@@ -17,7 +18,7 @@ export async function requestOrganizationAction(input: { name: string; website?:
   // Skriveno polje vidi samo bot: tiho "uspije", bez zapisa.
   if (input.hp) return { ok: true, count: 1 };
   const h = await headers();
-  const ip = (h.get("x-nf-client-connection-ip") ?? h.get("x-forwarded-for") ?? "lokalno").split(",")[0].trim();
+  const ip = clientIp(h);
   if (!(await allow(`trazena:${ip}`, 5, 3600)) || !(await allow("trazena:svi", 100, 24 * 3600))) return { ok: false, reason: "limit" };
   const user = await currentUser();
   const result = await requestOrganization(

@@ -2,6 +2,7 @@ import { cleanSubject, stripForwardHeader } from "../sender";
 import { addDays, dateKey, isValidDateKey } from "../time";
 import type { ExtractedItem, ExtractionInput, ExtractionResult } from "./types";
 import { guessFormat, guessThemes } from "../tags";
+import { cityFromPhrase, cityFromText } from "../cities";
 
 /**
  * Izvlačenje bez AI-ja, prema pravilima. Koristi se kad ANTHROPIC_API_KEY nije
@@ -105,6 +106,8 @@ export async function extractWithRules(input: ExtractionInput): Promise<Extracti
       return m ? m[1].replace(/[.,;]+$/, "") : null;
     })();
   const location = findLocation(full);
+  // Grad iz mjesta održavanja, inače iz izraza "u Zagrebu" u tekstu maila.
+  const city = cityFromText(location) ?? cityFromPhrase(full);
   const summary = body.replace(/\s+/g, " ").trim().slice(0, 240);
   const description = body.trim().slice(0, 2000);
 
@@ -130,6 +133,7 @@ export async function extractWithRules(input: ExtractionInput): Promise<Extracti
       start_time: eventHit.start,
       end_time: eventHit.end,
       location,
+      city,
       registration_url: registrationUrl ?? null,
       format: guessFormat(`${subject}\n${body}`, "event"),
       event_index: null,
@@ -147,6 +151,7 @@ export async function extractWithRules(input: ExtractionInput): Promise<Extracti
       start_time: h.start,
       end_time: null,
       location: null,
+      city: eventHit ? city : null,
       registration_url: registrationUrl ?? null,
       // Rok u mailu s događajem smatramo prijavom na taj događaj (događaj je uvijek prvi).
       format: eventHit ? items[0].format : guessFormat(`${subject}\n${body}`, "deadline"),

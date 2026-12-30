@@ -7,6 +7,8 @@ import postgres from "postgres";
 async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) {
+    // Automatska objava ne smije proći bez migracija: novi kôd bi radio na staroj bazi.
+    if (process.argv.includes("--obavezno")) throw new Error("DATABASE_URL nije postavljen, migracije nisu primijenjene.");
     console.log("DATABASE_URL nije postavljen: lokalna baza (PGlite) migrira se sama pri pokretanju.");
     return;
   }

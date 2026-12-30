@@ -3,13 +3,15 @@ import { baseUrlFromRequest } from "@/lib/base-url";
 import { getCommunityBySlug, listItems, scopeFor } from "@/lib/queries";
 import { formatOf, isFormat, isTheme, themesOf } from "@/lib/tags";
 import { isValidDateKey, startOfToday, zonedToUtc, addDays } from "@/lib/time";
+import { CITIES, citySlug, normalizeCity, ONLINE } from "@/lib/cities";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/v1/zajednice/<adresa>/stavke: događaji i rokovi jedne zajednice kao JSON,
  * za one koji kalendar žele prikazati vlastitim dizajnom.
- *   ?vrsta=rokovi|dogadaji   ?tema=<tema>   ?format=<format>   ?od=YYYY-MM-DD (zadano: danas)   ?do=YYYY-MM-DD   ?broj=1..200 (zadano 50)
+ *   ?vrsta=rokovi|dogadaji   ?tema=<tema>   ?format=<format>   ?grad=<grad, npr. zagreb ili online>
+ *   ?od=YYYY-MM-DD (zadano: danas)   ?do=YYYY-MM-DD   ?broj=1..200 (zadano 50)
  */
 export async function GET(request: Request, ctx: { params: Promise<{ slug: string }> }) {
   const { slug } = await ctx.params;
@@ -29,11 +31,19 @@ export async function GET(request: Request, ctx: { params: Promise<{ slug: strin
   if (tema && !isTheme(tema)) return apiJson({ greska: "Nepoznata tema." }, 400);
   const format = url.searchParams.get("format");
   if (format && !isFormat(format)) return apiJson({ greska: "Nepoznat format." }, 400);
+  // Grad: oblik iz adrese ("slavonski-brod"), ime ("Slavonski Brod") ili "online".
+  const gradParam = url.searchParams.get("grad")?.trim();
+  const grad = !gradParam
+    ? undefined
+    : gradParam.toLowerCase() === ONLINE
+      ? ONLINE
+      : (CITIES.find((c) => citySlug(c.name) === gradParam.toLowerCase())?.name ?? normalizeCity(gradParam.replace(/-/g, " ")) ?? undefined);
   const rows = await listItems({
     ...scopeFor([community]),
     kind,
     theme: tema ?? undefined,
     format: format ?? undefined,
+    city: grad,
     from: od ? zonedToUtc(od) : startOfToday(),
     to: d0 ? zonedToUtc(addDays(d0, 1)) : undefined,
     limit,
@@ -50,6 +60,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ slug: strin
       kraj: r.endsAt ? r.endsAt.toISOString() : null,
       cijeliDan: r.allDay,
       mjesto: r.location,
+      grad: r.city,
       online: r.onlineUrl,
       prijava: r.registrationUrl,
       organizator: r.organizer,

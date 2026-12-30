@@ -1,4 +1,4 @@
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, not, or, sql } from "drizzle-orm";
 import { getDb, type Db } from "@/db";
 import { items as itemsTable } from "@/db/schema";
 import { communities, communityRequests, items, messageFiles, messages, senderRules, type Community, type CommunityRequest, type Message, type NewItem } from "@/db/schema";
@@ -8,11 +8,12 @@ import { posterFromAttachments } from "./posters";
 import { sendPublisherFeedback, type FeedbackInput } from "./feedback";
 import { allow } from "./ratelimit";
 import { senderVerdict } from "./sender-auth";
-import { adminEmail, APP_NAME, configuredBaseUrl, forwarderEmails } from "./config";
+import { adminEmail, APP_NAME, configuredBaseUrl, emailIn, forwarderEmails } from "./config";
 import { extractItems, type ExtractedItem, type Extractor } from "./extract";
 import { canSendEmail, loadReceivedAttachments, sendEmail } from "./resend";
 import { cleanSubject, findForwardedOriginal, parseMailbox, requestKeyFor, slugify, suggestCommunityName } from "./sender";
 import { addDays, dateKey, isValidDateKey, isValidTimeKey, zonedToUtc } from "./time";
+import { cityFromText, isOnlineOnly, normalizeCity } from "./cities";
 import { requestToken } from "./tokens";
 
 /**
@@ -117,6 +118,9 @@ export function toNewItem(x: ExtractedItem, communityId: string, messageId: stri
   const text = `${title}\n${x.summary}`;
   const themes = x.themes.length ? x.themes : guessThemes(text);
   const format = x.format ?? FORMAT_FROM_CATEGORY[x.category] ?? guessFormat(text, x.kind);
+  const onlineUrl = safeUrl(x.online_url);
+  // Grad: od AI-ja, inače iz mjesta održavanja. Događaj samo online nema grad.
+  const city = isOnlineOnly({ location: x.location, onlineUrl }) ? null : (normalizeCity(x.city) ?? cityFromText(x.location));
   return {
     communityId,
     messageId,
@@ -128,7 +132,8 @@ export function toNewItem(x: ExtractedItem, communityId: string, messageId: stri
     endsAt,
     allDay,
     location: x.location,
-    onlineUrl: safeUrl(x.online_url),
+    city,
+    onlineUrl,
     registrationUrl: safeUrl(x.registration_url),
     organizer: x.organizer,
     category: x.category !== "other" ? x.category : CATEGORY_FROM_FORMAT[format],
@@ -238,7 +243,7 @@ export async function ingestEmail(email: InboundEmail, deps: PipelineDeps = {}):
 
   // Dokaz pošiljatelja. Prije nego znamo zajednicu vrijedi stroga provjera.
   let verdict = email.trusted ? "trusted" : senderVerdict(email.auth, "strict");
-  if (verdict === "trusted" && (deps.forwarders ?? forwarderEmails()).includes(from.address)) {
+  if (verdict === "trusted" && emailIn(from.address, deps.forwarders ?? forwarderEmails())) {
     const original = findForwardedOriginal(text);
     if (original) {
       forwardedBy = from.address;
@@ -355,7 +360,9 @@ export async function processMessage(messageId: string, deps: PipelineDeps = {},
   if (!message) return { status: "failed", itemIds: [], error: "Poruka ne postoji." };
   if (!message.communityId) return { status: message.status, itemIds: [], error: "Poruka još nema zajednicu." };
 
-  await db.update(messages).set({ status: "processing", error: null }).where(eq(messages.id, messageId));
+  // Dok obrada traje, processedAt je vrijeme početka: po njemu se prepoznaje prekinuta obrada.
+  await db.update(messages).set({ status: "processing", error: null, processedAt: new Date() }).where(eq(messages.id, messageId));
+  const [community] = await db.select().from(communities).where(eq(communities.id, message.communityId));
   try {
     let attachments: Attachment[] = [];
     if (message.hasAttachments) {
@@ -375,7 +382,7 @@ export async function processMessage(messageId: string, deps: PipelineDeps = {},
 
     const itemIds: string[] = [];
     /** Za svaku izvučenu stavku: spremljeni redak (ili null) i njegove oznake. */
-    const saved: ({ id: string; tags: string[] } | null)[] = [];
+    const saved: SavedItem[] = [];
     for (const extracted of result.items) {
       const row = toNewItem(extracted, message.communityId, message.id, message.receivedAt);
       if (!row) {
@@ -383,6 +390,8 @@ export async function processMessage(messageId: string, deps: PipelineDeps = {},
         continue;
       }
       row.posterId = posterId;
+      // Događaj bez navedenog grada održava se, najvjerojatnije, u gradu organizacije.
+      if (!row.city && row.kind === "event" && !isOnlineOnly({ location: row.location ?? null, onlineUrl: row.onlineUrl ?? null })) row.city = community?.city ?? null;
       const [out] = await db
         .insert(items)
         .values(row)
@@ -397,6 +406,7 @@ export async function processMessage(messageId: string, deps: PipelineDeps = {},
             endsAt: row.endsAt,
             allDay: row.allDay,
             location: row.location,
+            city: row.city,
             onlineUrl: row.onlineUrl,
             registrationUrl: row.registrationUrl,
             organizer: row.organizer,
@@ -409,7 +419,7 @@ export async function processMessage(messageId: string, deps: PipelineDeps = {},
             updatedAt: new Date(),
           },
         })
-        .returning({ id: items.id, tags: items.tags });
+        .returning({ id: items.id, tags: items.tags, city: items.city });
       itemIds.push(out.id);
       saved.push(out);
     }
@@ -418,7 +428,6 @@ export async function processMessage(messageId: string, deps: PipelineDeps = {},
     await db.update(messages).set({ status, extractor: result.extractor, processedAt: new Date(), error: null }).where(eq(messages.id, messageId));
     await touchData();
     if (opts.notify) {
-      const [community] = await db.select().from(communities).where(eq(communities.id, message.communityId));
       await notifySender(message, community ?? null, { status, itemIds }, deps);
     }
     return { status, itemIds };
@@ -429,11 +438,29 @@ export async function processMessage(messageId: string, deps: PipelineDeps = {},
   }
 }
 
+type SavedItem = { id: string; tags: string[]; city: string | null } | null;
+
+/**
+ * Zadani grad zajednice dobivaju i njezini postojeći događaji bez grada (osim onih samo online),
+ * a s njima i njihovi rokovi prijave.
+ */
+export async function applyCommunityCity(communityId: string, city: string): Promise<void> {
+  const db = await getDb();
+  await db
+    .update(items)
+    .set({ city })
+    .where(and(eq(items.communityId, communityId), eq(items.kind, "event"), isNull(items.city), not(and(sql`${items.onlineUrl} is not null`, isNull(items.location))!)));
+  await db.execute(sql`
+    update "items" as "d" set "city" = "e"."city" from "items" as "e"
+    where "d"."event_id" = "e"."id" and "d"."city" is null and "e"."city" is not null and "e"."community_id" = ${communityId}`);
+  await touchData();
+}
+
 /**
  * Rok prijave veže se uz svoj događaj (feed ih prikazuje kao jednu objavu) i dobiva njegove
- * teme i format. Rok bez događaja ostaje samostalna objava (poziv, stipendija).
+ * teme, format i grad. Rok bez događaja ostaje samostalna objava (poziv, stipendija).
  */
-async function linkDeadlines(db: Db, extracted: ExtractedItem[], saved: ({ id: string; tags: string[] } | null)[]): Promise<void> {
+async function linkDeadlines(db: Db, extracted: ExtractedItem[], saved: SavedItem[]): Promise<void> {
   const events = extracted.map((x, i) => ({ x, i })).filter(({ x, i }) => x.kind === "event" && saved[i]);
   for (let i = 0; i < extracted.length; i++) {
     const x = extracted[i];
@@ -447,7 +474,7 @@ async function linkDeadlines(db: Db, extracted: ExtractedItem[], saved: ({ id: s
     const event = target === null ? null : saved[target];
     await db
       .update(items)
-      .set(event ? { eventId: event.id, tags: event.tags } : { eventId: null })
+      .set(event ? { eventId: event.id, tags: event.tags, city: event.city } : { eventId: null })
       .where(eq(items.id, row.id));
   }
 }
@@ -519,7 +546,7 @@ export async function approveRequest(
 
   const waiting = await db
     .update(messages)
-    .set({ communityId: community.id, status: "processing" })
+    .set({ communityId: community.id, status: "processing", processedAt: new Date() })
     .where(and(eq(messages.requestId, requestId), eq(messages.status, "pending_community")))
     .returning({ id: messages.id });
 
@@ -541,6 +568,35 @@ export async function approveRequest(
   const processed: ProcessResult[] = [];
   for (const m of waiting) processed.push(await processMessage(m.id, deps, { notify: true }));
   return { community, published: processed.reduce((n, p) => n + p.itemIds.length, 0), processed, deferred: 0 };
+}
+
+/** Nakon koliko se obrada smatra prekinutom. Cloudflare rad nakon odgovora prekida već nakon 30 s. */
+const STUCK_AFTER_MS = 3 * 60_000;
+
+/**
+ * Dovršava mailove čija je obrada prekinuta (npr. puno mailova na čekanju pri potvrdi zajednice).
+ * Pokreće se zakazano. Svaki se mail prije obrade preuzme, pa ga dva pokretanja ne obrade dvaput.
+ */
+export async function finishStuckMessages(deps: PipelineDeps = {}, limit = 10, now = new Date()): Promise<number> {
+  const db = await getDb();
+  const stuck = and(
+    eq(messages.status, "processing"),
+    isNotNull(messages.communityId),
+    lt(sql`coalesce(${messages.processedAt}, ${messages.createdAt})`, new Date(now.getTime() - STUCK_AFTER_MS).toISOString()),
+  );
+  const rows = await db.select({ id: messages.id }).from(messages).where(stuck).orderBy(messages.createdAt).limit(limit);
+  let done = 0;
+  for (const { id } of rows) {
+    const [claimed] = await db.update(messages).set({ processedAt: new Date() }).where(and(eq(messages.id, id), stuck)).returning({ id: messages.id });
+    if (!claimed) continue;
+    try {
+      await processMessage(id, deps, { notify: true });
+      done++;
+    } catch (e) {
+      console.error("Prekinuta obrada nije dovršena", id, e);
+    }
+  }
+  return done;
 }
 
 /** Odbijanje: pošiljatelj ostaje zapisan kao odbijen, pa se budući mailovi ne obrađuju. */

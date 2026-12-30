@@ -9,11 +9,12 @@ import { audit } from "@/lib/audit";
 import { actorLabel, currentUser, isAdmin } from "@/lib/auth";
 import { baseUrl } from "@/lib/base-url";
 import { touchData } from "@/lib/cache";
-import { createCommunity, discardMessage, releaseMessage } from "@/lib/pipeline";
+import { applyCommunityCity, createCommunity, discardMessage, releaseMessage } from "@/lib/pipeline";
 import { setOrganizationRequestStatus } from "@/lib/org-requests";
 import { cleanTags, cleanTopicTags } from "@/lib/tags";
 import { requestKeyFor } from "@/lib/sender";
 import { canManage } from "@/lib/users";
+import { normalizeCity } from "@/lib/cities";
 
 /**
  * Radnje nad jednom zajednicom. Smije ih izvesti administrator ili osoba koja upravlja tom
@@ -63,6 +64,7 @@ export async function saveCommunityAction(form: FormData): Promise<void> {
     await changed();
     back(form, "spremljeno");
   }
+  const city = normalizeCity(str(form, "city").slice(0, 40));
   await db
     .update(communities)
     .set({
@@ -71,8 +73,10 @@ export async function saveCommunityAction(form: FormData): Promise<void> {
       description: str(form, "description").slice(0, 400),
       authMode: admin ? authMode : before.authMode,
       senderMode,
+      city,
     })
     .where(eq(communities.id, id));
+  if (city) await applyCommunityCity(id, city);
   await audit(actor, "zajednica-spremljena", before.slug, `provjera=${admin ? authMode : before.authMode} pošiljatelji=${senderMode}`);
   await changed();
   back(form, "spremljeno");

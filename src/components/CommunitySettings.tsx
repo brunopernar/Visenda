@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { addManagerAction, addSenderAction, decideHeldAction, removeManagerAction, removeSenderAction, saveCommunityAction } from "@/app/community-actions";
 import type { Community, SenderRule } from "@/db/schema";
+import { CITIES } from "@/lib/cities";
 import { SubmitButton } from "./SubmitButton";
 import { TagCheckboxes } from "./TagCheckboxes";
 
@@ -98,6 +99,16 @@ export function CommunitySettings(props: {
         <div className="field">
           <label htmlFor={`cd-${id}`}>Kratak opis</label>
           <input id={`cd-${id}`} name="description" defaultValue={c.description} maxLength={400} />
+        </div>
+        <div className="field">
+          <label htmlFor={`cg-${id}`}>Grad</label>
+          <input id={`cg-${id}`} name="city" defaultValue={c.city ?? ""} maxLength={40} list={`gradovi-${id}`} placeholder="npr. Zagreb" autoComplete="off" />
+          <datalist id={`gradovi-${id}`}>
+            {CITIES.map((g) => (
+              <option key={g.name} value={g.name} />
+            ))}
+          </datalist>
+          <p className="small muted">Vrijedi za događaje u čijem mailu grad nije naveden. Događaji samo online nemaju grad.</p>
         </div>
         <div className="field">
           <label htmlFor={`cs-${id}`}>Tko smije objavljivati</label>

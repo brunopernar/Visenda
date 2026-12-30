@@ -1,6 +1,6 @@
 # Postavljanje online
 
-Četiri računa i oko pola sata. Supabase, Resend i Netlify imaju besplatnu razinu; AI (Anthropic) se plaća po korištenju, za pilot u centima. Redoslijed je bitan samo utoliko što zadnji korak (webhook) treba adresu aplikacije.
+Četiri računa i oko pola sata. Supabase i Resend imaju besplatnu razinu, Cloudflare Workers stoji od 5 $ mjesečno, a AI (Anthropic) se plaća po korištenju, za pilot u centima. Redoslijed je bitan samo utoliko što zadnji korak (webhook) treba adresu aplikacije.
 
 ## 1. Baza: Supabase
 
@@ -27,7 +27,7 @@ Ovdje se čuvaju zajednice, objave, primljeni mailovi i zahtjevi. Aplikacija se 
 
 3. `[YOUR-PASSWORD]` (zajedno s uglatim zagradama) zamijeni lozinkom iz koraka 1.1. To je `DATABASE_URL`.
 
-**Zašto baš Transaction pooler, a ne Direct connection:** izravni spoj (`db.<ref>.supabase.co:5432`) na besplatnom planu radi samo preko IPv6, a Netlify i slični poslužitelji spajaju se preko IPv4; spoj bi pucao s „network is unreachable". Pooler je dostupan preko IPv4 na svim planovima. Uz to, aplikacija pri svakom zahtjevu otvara kratkotrajne spojeve, a upravo za to pooler služi (aplikacija zato koristi `prepare: false`, što transakcijski način traži).
+**Zašto baš Transaction pooler, a ne Direct connection:** izravni spoj (`db.<ref>.supabase.co:5432`) na besplatnom planu radi samo preko IPv6, a većina kućnih mreža spaja se preko IPv4; spoj bi pucao s „network is unreachable". Pooler je dostupan preko IPv4 na svim planovima. Uz to, aplikacija pri svakom zahtjevu otvara kratkotrajne spojeve, a upravo za to pooler služi (aplikacija zato koristi `prepare: false`, što transakcijski način traži).
 
 **Ako lozinka sadrži posebne znakove** (`@ : / ? # [ ] %` i slično), u nizu ih treba zamijeniti kodom: `@` → `%40`, `:` → `%3A`, `/` → `%2F`, `#` → `%23`, `%` → `%25`. Jednostavnije je generiranu lozinku ostaviti kakva jest ili postaviti novu bez tih znakova.
 
@@ -57,11 +57,11 @@ Ako želiš lokalno raditi s ugrađenom bazom umjesto sa Supabaseom, samo obriš
 | `network is unreachable` / `ENETUNREACH` | Koristiš izravni spoj na IPv6. Uzmi **Transaction pooler** (port 6543). |
 | `Tenant or user not found` | Korisničko ime mora biti `postgres.<oznaka-projekta>`, a ne samo `postgres`. Kopiraj niz ponovno iz **Connect**. |
 | `prepared statement ... already exists` | Nedostaje `prepare: false`. Aplikacija ga postavlja sama; javlja se ako spajaš nekim drugim alatom. |
-| Spoj radi, a onda prestane | Besplatni projekt pauzira se nakon 7 dana bez ijednog upita na bazu. U Supabaseu klikni **Resume project**; podaci ostaju. Za pilot bez prometa postavi npr. GitHub Action koji jednom dnevno otvori `/api/health`. |
+| Spoj radi, a onda prestane | Besplatni projekt pauzira se nakon 7 dana bez ijednog upita na bazu. U Supabaseu klikni **Resume project**; podaci ostaju. Dok aplikacija radi na Cloudflareu, zakazani posao to sprječava. |
 
 ### 1.5 Što dalje
 
-Isti `DATABASE_URL` upisuješ i na Netlify (korak 4). Tablice se ondje rade same, jer je `pnpm db:migrate` dio build naredbe u `netlify.toml`.
+`DATABASE_URL` ostaje u `.env.local`. Naredba `pnpm cf:objavi` (korak 4) iz njega poveže bazu s Cloudflareom i primijeni migracije.
 
 **Besplatni plan:** 500 MB baze i bez automatskih sigurnosnih kopija. Za Visendu je 500 MB i više nego dovoljno (tekst objava), ali kopije napravi sam prije širenja: *Database → Backups* nudi preuzimanje, ili lokalno `pg_dump "$DATABASE_URL" > kopija.sql`.
 
@@ -83,28 +83,69 @@ Registriraj se **e-mail adresom na koju želiš primati zahtjeve za nove zajedni
 2. **Emails → Receiving**: zapiši svoju domenu oblika `<nešto>.resend.app`. Svaka adresa na toj domeni stiže u sustav; odaberi jednu, npr. `objavi@<nešto>.resend.app`. To je `INBOUND_ADDRESS`.
 3. Webhook dodaješ u koraku 5, kad znaš adresu aplikacije.
 
-## 4. Hosting: Netlify
+## 4. Hosting: Cloudflare
 
-1. **Add new site → Import from GitHub** i odaberi repozitorij. Build naredba i mapa čitaju se iz `netlify.toml`.
-2. **Site configuration → Environment variables**, prema `.env.example`:
+Aplikacija radi na Cloudflare Workersu. Postavke su u `cloudflare.config.ts`, a tajne vrijednosti u `.env.local` na tvom računalu i, šifrirano, na Cloudflareu. Potreban je Node 22.19 ili noviji.
 
-| Varijabla | Vrijednost |
+### 4.1 Prva objava
+
+U mapi projekta:
+
+```bash
+pnpm install
+pnpm cf auth login
+pnpm cf:objavi
+```
+
+Prijavi se računom na kojem je domena visenda.eu. `pnpm cf:objavi` zatim sam:
+
+1. provjeri ima li `.env.local` sve obavezne vrijednosti: `DATABASE_URL`, `APP_SECRET`, `ADMIN_PASSWORD`, `ANTHROPIC_API_KEY`, `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `INBOUND_ADDRESS`, `ADMIN_EMAIL`;
+2. primijeni migracije baze;
+3. poveže Supabase s Cloudflareom (Hyperdrive) i oznaku veze upiše u `cloudflare.hyperdrive.json`. Oznaka nije tajna: spremi je u git;
+4. složi izdanje i objavi ga zajedno s tajnim vrijednostima.
+
+Neobavezne vrijednosti (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS`, `FORWARDER_EMAILS`, `RESEND_FROM` i druge iz `.env.example`) šalje ako postoje. `APP_URL` je upisan u `cloudflare.config.ts`.
+
+Provjera: na adresi koju naredba ispiše (`https://visenda.<račun>.workers.dev`) otvori `/api/health`. Mora pisati `"ok":true`, `"posluzitelj":"cloudflare"` i `"izvlacenje":"ai"`.
+
+### 4.2 Plan
+
+Besplatni Workers dopušta 10 ms procesora po zahtjevu, a stranica zajednice u lokalnom mjerenju troši oko 19 ms. Zato prije spajanja domene uključi **Workers Paid** (od 5 $ mjesečno): *Workers & Pages → Plans*.
+
+### 4.3 Domena
+
+Prvo u **DNS → Records** obriši zapise za `visenda.eu` i `www` koji vode na Netlify (vrsta A, AAAA ili CNAME). **Zapise MX i TXT ne diraj**: o njima ovisi mail.
+
+Zatim *Workers & Pages → visenda → Settings → Domains & Routes → Add → Custom domain*: dodaj `visenda.eu`, pa `www.visenda.eu`. Aplikacija www sama preusmjerava na glavnu adresu. Webhook u Resendu i adresa za Google prijavu ostaju isti jer se domena ne mijenja.
+
+### 4.4 Svaka sljedeća objava
+
+`pnpm cf:objavi`. Ista naredba šalje i promijenjene vrijednosti iz `.env.local`.
+
+**Objava iz GitHuba (neobavezno).** *Workers & Pages → visenda → Settings → Build → Connect*, repozitorij `brunopernar/Visenda`, grana `main`. Build command ostavi prazno, Deploy command je `pnpm cf:ci`, a pod *Build variables and secrets* dodaj `DATABASE_URL` kao tajnu (za migracije).
+
+### 4.5 Kako je složeno
+
+| Dio | Rješenje |
 |---|---|
-| `DATABASE_URL` | iz koraka 1 |
-| `APP_SECRET` | nasumičnih 32+ znakova (`openssl rand -hex 32`) |
-| `ADMIN_PASSWORD` | lozinka za `/admin` |
-| `ANTHROPIC_API_KEY` | iz koraka 2 |
-| `RESEND_API_KEY` | iz koraka 3 |
-| `INBOUND_ADDRESS` | iz koraka 3 |
-| `ADMIN_EMAIL` | tvoja adresa (ista kao Resend račun) |
-| `RESEND_WEBHOOK_SECRET` | dodaješ nakon koraka 5 |
-| `APP_URL` | javna adresa, npr. `https://visenda.netlify.app` (sve poveznice u mailovima i prijava grade se od nje) |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | iz koraka 7 (računi) |
-| `ADMIN_EMAILS` | Google adrese administratora, odvojene zarezom |
+| Next.js na Workersu | `vinext` (Cloudflareova izvedba Next.js-a, u beti). Lokalni razvoj (`pnpm dev`) i dalje je običan Next.js s ugrađenom bazom. |
+| Baza | Supabase preko Hyperdrivea, uvijek šifrirano. Izravna veza s Workersa išla bi nešifrirano. |
+| Plakati | Cloudflare Images umjesto `sharp`; besplatno do 5.000 slika mjesečno, nakon toga se sprema izvornik. |
+| Mjesto izvođenja | uz bazu (`aws:eu-central-1`, Frankfurt). Ako je Supabase u drugoj regiji, promijeni `placement` u `cloudflare.config.ts`. |
+| Zakazani posao | svakih 5 minuta dovrši mailove čija je obrada prekinuta i usput drži besplatnu bazu budnom (umjesto GitHub Actions keepalivea) |
+| Testovi | `pnpm test:e2e:cf`: isti testovi u pregledniku, u Cloudflareovu okruženju i s Postgresom |
 
-3. Deploy. Provjera: `https://<tvoja-stranica>/api/health` treba vratiti `"ok": true` i `"izvlacenje": "ai"`.
+### 4.6 Ako nešto ne radi
 
-Ako build na Netlifyju zapne na Next.js verziji, ista aplikacija bez izmjena radi i na Vercelu (iste varijable; build naredba `pnpm db:migrate && pnpm build`).
+| Poruka | Rješenje |
+|---|---|
+| „Veza s bazom (Hyperdrive) nije stvorena” | Projekt u Supabaseu je pauziran (*Resume project*) ili je lozinka u `DATABASE_URL` kriva. |
+| Error 1102 | Prekoračen procesor na besplatnom planu: uključi Workers Paid (4.2). |
+| Domena se ne može dodati jer zapis već postoji | U DNS-u je ostao stari zapis za Netlify (4.3). |
+| Resend webhook dobiva 403 | *Security → Bots*: isključi Bot Fight Mode, koji automatske zahtjeve smatra botovima. |
+| Greške u radu | *Workers & Pages → visenda → Logs* |
+
+**Povratak na Netlify:** kôd i dalje radi i ondje (`netlify.toml`). Kad se Cloudflare pokaže pouzdanim, `netlify.toml` i `scripts/netlify-ignore.sh` mogu se obrisati.
 
 ## 5. Poveži primanje maila
 
@@ -113,7 +154,7 @@ U Resendu: **Webhooks → Add Webhook**
 - URL: `https://<tvoja-stranica>/api/inbound/resend`
 - događaj: `email.received`
 
-Kopiraj **Signing secret** (počinje s `whsec_`) u varijablu `RESEND_WEBHOOK_SECRET` na Netlifyju i ponovno pokreni deploy.
+Kopiraj **Signing secret** (počinje s `whsec_`) u `RESEND_WEBHOOK_SECRET` u `.env.local` i ponovno pokreni `pnpm cf:objavi`.
 
 ## 6. Prvi test
 
@@ -134,10 +175,10 @@ Bez ovog koraka stranica radi, ali gosti ne mogu otvoriti račun (Moj kalendar, 
    - dozvole (scopes): samo `openid`, `email`, `profile`. To su osnovne dozvole, pa Google aplikaciju ne mora pregledavati;
    - status objave prebaci na **In production**. Dok je u statusu *Testing*, prijaviti se mogu samo adrese upisane kao testni korisnici.
 3. **Clients** (*Credentials → Create credentials → OAuth client ID*), vrsta **Web application**. Pod **Authorized redirect URIs** dodaj:
-   - `https://visenda.netlify.app/api/auth/google/callback`
+   - `https://visenda.eu/api/auth/google/callback`
    - `http://localhost:3000/api/auth/google/callback` (za lokalni rad)
-4. Kopiraj **Client ID** i **Client secret** u Netlify (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, označi kao tajne) i u `.env.local`.
-5. U `ADMIN_EMAILS` upiši svoju Google adresu. Pokreni novi deploy.
+4. Kopiraj **Client ID** i **Client secret** u `.env.local` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+5. U `ADMIN_EMAILS` (isto u `.env.local`) upiši svoju Google adresu. Pokreni `pnpm cf:objavi`.
 
 Provjera: na stranici klikni **Prijava**, prijavi se i otvori **Moj račun**. Uz ime mora pisati „Administrator”.
 
@@ -151,28 +192,7 @@ Provjera: na stranici klikni **Prijava**, prijavi se i otvori **Moj račun**. Uz
 
 Upravitelja dodaješ u `/admin` → zajednica → *Upravitelji*. Ovlasti se provjeravaju u bazi pri svakoj radnji, pa uklanjanje upravitelja ili administratora vrijedi odmah. Lozinka (`ADMIN_PASSWORD`) ostaje kao rezervni ulaz u administraciju.
 
-## 8. Promjena imena: Rokovnik → Visenda
-
-Kôd je već preimenovan. Vanjske usluge treba uskladiti ručno, ovim redom, jer Netlify staru adresu ne preusmjerava na novu:
-
-1. **Netlify**: *Project configuration → General → Project details → Change project name* → `visenda`. Nova adresa je `https://visenda.netlify.app`.
-2. **Odmah zatim Resend**: *Webhooks* → postojeći webhook → promijeni URL u `https://visenda.netlify.app/api/inbound/resend`. Dok to ne napraviš, mailovi stižu na staru adresu i ništa se ne objavljuje. Signing secret ostaje isti.
-3. **Netlify varijable**: `APP_URL` → `https://visenda.netlify.app` (ako je postavljena). `NEXT_PUBLIC_APP_NAME` se više ne koristi i možeš je obrisati. `RESEND_FROM` ne treba mijenjati: ime pošiljatelja sada uvijek dolazi iz koda. Zatim *Deploys → Trigger deploy*.
-4. **Google Cloud** (kad postavljaš prijavu, korak 7): naziv aplikacije „Visenda” i redirect URI s novom adresom.
-5. **GitHub**: *Settings → General → Repository name* → `Visenda`. GitHub stare adrese preusmjerava, ali u Netlifyju provjeri da se sljedeći deploy pokrene. Varijablu `SITE_URL` (keepalive) promijeni na novu adresu.
-6. **Provjera**: `https://visenda.netlify.app/api/health` vraća `"ok": true`, a probni mail se objavi.
-
-Kolačići prijave imaju nova imena, pa se svi (i administrator) jednom moraju ponovno prijaviti.
-
-## Krediti na Netlifyju
-
-Besplatni plan ima 300 kredita mjesečno, a svaka objava nove verzije stranice troši 15 (oko 20 objava mjesečno). Objave događaja mailom nisu objave stranice: to su podaci u bazi i troše tek djeliće kredita.
-
-- **Dokumentacija i testovi ne objavljuju stranicu.** `netlify.toml` → `ignore` pokreće `scripts/netlify-ignore.sh`: ako commit mijenja samo `.md` datoteke, `tocnost/`, `e2e/`, `tests/`, `.github/` ili skripte za testiranje, build se preskače (u popisu objava piše *Canceled*) i ne troši kredite.
-- **Nakon promjene varijabli** pokreni **Deploys → Trigger deploy → Clear cache and deploy project**. Takav build se uvijek radi, i kad je zadnji commit bio samo dokumentacija. Više promjena varijabli skupi u jednu objavu.
-- **Potrošnja:** Netlify → tim → *Usage*. Kad krediti potroše, stranica se pauzira do novog ciklusa; tada pomaže plan Personal (9 $ mjesečno, 1.000 kredita).
-
-## 9. Plakati i izgled feeda
+## 8. Plakati i izgled feeda
 
 Ništa se ne postavlja: migracija baze izvršava se sama pri deployu (nove tablice za plakate i mjerenje, teme i formati umjesto starih oznaka).
 
@@ -182,11 +202,7 @@ Ništa se ne postavlja: migracija baze izvršava se sama pri deployu (nove tabli
 
 ## Brzina
 
-Aplikacija javne upite drži u predmemoriji i poništava je pri svakoj objavi, pa većina otvaranja stranice ne ide do baze. Tri postavke izvan koda još utječu na brzinu:
-
-1. **Regija funkcija.** Netlify funkcije se zadano izvršavaju u SAD-u (Ohio), a baza je u Frankfurtu, pa svaki upit koji ipak ide do baze prelazi ocean. Promjena: *Project configuration → Build & deploy → Continuous deployment → Functions region → Configure → EU (Frankfurt)*, zatim novi deploy. Ako tvoj plan ne nudi izbor regije, alternativa je Supabase projekt u regiji bližoj funkcijama ili hosting koji dopušta izbor regije.
-2. **Provjera:** `pnpm smoke https://tvoja-adresa`. Red „zdravlje” ispisuje koliko traje jedan upit (`bazaMs`). Ista regija daje nekoliko milisekundi; preko oceana oko 100 ms.
-3. **Topli poslužitelj.** `.github/workflows/keepalive.yml` svakih 10 minuta otvara stranicu, pa posjetitelji rjeđe čekaju hladni start (oko 2 s), a besplatna Supabase baza se ne pauzira. Uključuje se varijablom u GitHubu: *Settings → Secrets and variables → Actions → Variables → New variable*, ime `SITE_URL`, vrijednost adresa stranice bez kose crte na kraju.
+Aplikacija radi uz bazu, pa upit traje nekoliko milisekundi. Zato na Cloudflareu nema predmemorije upita i svaka se objava vidi odmah. Provjera: `pnpm smoke https://visenda.eu`; red „zdravlje” ispisuje trajanje jednog upita (`bazaMs`). Ako je preko 60 ms, regija u `cloudflare.config.ts` (`placement`) ne odgovara regiji Supabase projekta.
 
 ## Automatsko prosljeđivanje okružnica
 

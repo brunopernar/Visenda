@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { dbDriver, getDb } from "@/db";
 import { extractorMode } from "@/lib/extract";
+import { onCloudflare } from "@/lib/platform";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ export async function GET() {
     const t = performance.now();
     await db.execute(sql`select 1`);
     const bazaMs = Math.round(performance.now() - t);
-    return Response.json({ ok: true, baza: "ok", pogon: dbDriver(), bazaMs, izvlacenje: extractorMode() }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ ok: true, posluzitelj: onCloudflare() ? "cloudflare" : "node", baza: "ok", pogon: dbDriver(), bazaMs, izvlacenje: extractorMode() }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     return Response.json({ ok: false, greska: e instanceof Error ? e.message : String(e) }, { status: 503 });
   }

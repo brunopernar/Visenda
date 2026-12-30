@@ -8,6 +8,15 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      # Baza za testove izdanja za Cloudflare (playwright.cloudflare.config.ts).
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: visenda_e2e
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -22,6 +31,7 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
+      - run: pnpm test:e2e:cf
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

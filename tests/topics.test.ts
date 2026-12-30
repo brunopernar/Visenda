@@ -111,6 +111,8 @@ describe("tematske zajednice", () => {
         { key: "prijava", n: 2 },
         { key: "druzenje", n: 1 },
       ],
+      // Objave u ovom testu nemaju mjesto, pa nema ni gradova.
+      cities: [],
     });
     // Prazan opseg = prazan rezultat (npr. tema bez pravila).
     expect(await listItems({ communityIds: [], topics: [] })).toEqual([]);

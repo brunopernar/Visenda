@@ -42,6 +42,8 @@ export const communities = pgTable("communities", {
    */
   kind: text("kind").$type<"organization" | "topic">().notNull().default("organization"),
   topicTags: text("topic_tags").array().notNull().default(sql`'{}'::text[]`),
+  /** Grad u kojem organizacija najčešće održava događaje: vrijedi kad mail grad ne navodi. */
+  city: text("city"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
@@ -140,6 +142,8 @@ export const items = pgTable(
     endsAt: ts("ends_at"),
     allDay: boolean("all_day").notNull().default(false),
     location: text("location"),
+    /** Grad održavanja u nominativu (src/lib/cities.ts); null za događaj samo online ili nepoznat grad. */
+    city: text("city"),
     onlineUrl: text("online_url"),
     registrationUrl: text("registration_url"),
     organizer: text("organizer"),
@@ -165,6 +169,7 @@ export const items = pgTable(
     index("items_community_starts_idx").on(t.communityId, t.startsAt),
     index("items_tags_idx").using("gin", t.tags),
     index("items_event_idx").on(t.eventId),
+    index("items_city_idx").on(t.city),
   ],
 );
 

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { posters } from "@/db/schema";
+import { imageProcessor } from "@/lib/image";
 
 /**
  * Plakati iz privitaka maila. Od slika u mailu biramo najveću dovoljno veliku (male slike su
@@ -14,23 +15,9 @@ export type PosterInput = { filename: string; contentType: string; dataBase64: s
 const IMAGE = /^image\/(jpeg|png|webp)$/;
 /** Manja strana slike ispod ovoga nije plakat (logo, ikona). */
 const MIN_SIDE = 300;
-/** Bez sharpa (rezerva): najmanja i najveća veličina datoteke koju spremamo neobrađenu. */
+/** Bez obrade (rezerva): najmanja i najveća veličina datoteke koju spremamo neobrađenu. */
 const MIN_BYTES = 15 * 1024;
 const MAX_RAW_BYTES = 1_500_000;
-
-type Sharp = typeof import("sharp").default;
-let sharpLoad: Promise<Sharp | null> | null = null;
-
-/** sharp je izvorni modul; ako se na nekom poslužitelju ne učita, radi rezerva bez obrade. */
-function loadSharp(): Promise<Sharp | null> {
-  sharpLoad ??= import("sharp")
-    .then((m) => m.default)
-    .catch((e) => {
-      console.error("sharp nije dostupan, plakati se spremaju neobrađeni:", e);
-      return null;
-    });
-  return sharpLoad;
-}
 
 export type PreparedPoster = { contentType: string; bytes: Buffer; width: number | null; height: number | null };
 
@@ -38,31 +25,31 @@ export type PreparedPoster = { contentType: string; bytes: Buffer; width: number
 export async function preparePoster(files: PosterInput[]): Promise<PreparedPoster | null> {
   const images = files.filter((f) => IMAGE.test(f.contentType)).map((f) => ({ ...f, buf: Buffer.from(f.dataBase64, "base64") }));
   if (!images.length) return null;
-  const sharp = await loadSharp();
-
-  if (!sharp) {
-    const best = images.filter((i) => i.buf.length >= MIN_BYTES && i.buf.length <= MAX_RAW_BYTES).sort((a, b) => b.buf.length - a.buf.length)[0];
-    return best ? { contentType: best.contentType, bytes: best.buf, width: null, height: null } : null;
-  }
+  const processor = await imageProcessor();
+  if (!processor) return rawPoster(images);
 
   let best: { buf: Buffer; area: number } | null = null;
   for (const img of images) {
-    try {
-      const meta = await sharp(img.buf).metadata();
-      const [w, h] = meta.orientation && meta.orientation >= 5 ? [meta.height, meta.width] : [meta.width, meta.height];
-      if (!w || !h || Math.min(w, h) < MIN_SIDE) continue;
-      if (!best || w * h > best.area) best = { buf: img.buf, area: w * h };
-    } catch {
-      // Oštećena ili nepodržana slika: preskačemo je.
-    }
+    const size = await processor.size(img.buf);
+    if (!size || Math.min(size.width, size.height) < MIN_SIDE) continue;
+    const area = size.width * size.height;
+    if (!best || area > best.area) best = { buf: img.buf, area };
   }
   if (!best) return null;
-  const { data, info } = await sharp(best.buf)
-    .rotate()
-    .resize({ width: 1000, height: 1500, fit: "inside", withoutEnlargement: true })
-    .webp({ quality: 80 })
-    .toBuffer({ resolveWithObject: true });
-  return { contentType: "image/webp", bytes: data, width: info.width, height: info.height };
+  try {
+    return await processor.toWebp(best.buf, { width: 1000, height: 1500 });
+  } catch (e) {
+    // Npr. potrošena mjesečna kvota obrade slika: bolje neobrađen plakat nego nijedan.
+    console.error("Plakat nije smanjen, sprema se izvornik:", e);
+    const buf = best.buf;
+    return rawPoster(images.filter((i) => i.buf === buf));
+  }
+}
+
+/** Plakat bez obrade: najveća slika čija je datoteka razumne veličine. */
+function rawPoster(images: { contentType: string; buf: Buffer }[]): PreparedPoster | null {
+  const best = images.filter((i) => i.buf.length >= MIN_BYTES && i.buf.length <= MAX_RAW_BYTES).sort((a, b) => b.buf.length - a.buf.length)[0];
+  return best ? { contentType: best.contentType, bytes: best.buf, width: null, height: null } : null;
 }
 
 /** Sprema plakat (isti sadržaj samo jednom) i vraća njegov id. */

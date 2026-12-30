@@ -50,3 +50,9 @@ next-env.d.ts
 
 # Izvještaji testa točnosti (lokalni)
 /tocnost/rezultati/
+
+# Izdanje za Cloudflare
+/dist/
+.vinext/
+.cloudflare/
+.dev.vars*

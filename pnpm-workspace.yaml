@@ -1,5 +1,6 @@
 ignoredBuiltDependencies:
   - sharp
+  - workerd
   - unrs-resolver
 onlyBuiltDependencies:
   - esbuild

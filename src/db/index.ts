@@ -1,6 +1,11 @@
 import path from "node:path";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "./schema";
+import { isHosted } from "../lib/config";
+import { databaseUrl } from "@/db/url";
+import { currentDbScope } from "./request-scope";
+
+const NO_DATABASE = "DATABASE_URL nije postavljen. Produkcija treba pravu Postgres bazu.";
 
 /**
  * Jedna baza, dva pogona:
@@ -16,7 +21,7 @@ holder.__visendaDb ??= {};
 const migrationsFolder = path.join(process.cwd(), "drizzle");
 
 async function create(): Promise<Db> {
-  const url = process.env.DATABASE_URL;
+  const url = databaseUrl();
   if (url) {
     const { default: postgres } = await import("postgres");
     const { drizzle } = await import("drizzle-orm/postgres-js");
@@ -35,9 +40,8 @@ async function create(): Promise<Db> {
     });
     return drizzle(client, { schema }) as unknown as Db;
   }
-  if (process.env.NETLIFY || process.env.VERCEL) {
-    throw new Error("DATABASE_URL nije postavljen. Produkcija treba pravu Postgres bazu.");
-  }
+  // Na hostingu nema lokalne baze: jasna poruka umjesto nejasne greške pri stvaranju mape.
+  if (isHosted()) throw new Error(NO_DATABASE);
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
   const { migrate } = await import("drizzle-orm/pglite/migrator");
@@ -47,7 +51,12 @@ async function create(): Promise<Db> {
     client = new PGlite();
   } else {
     const fs = await import("node:fs/promises");
-    await fs.mkdir(path.dirname(dir), { recursive: true });
+    try {
+      await fs.mkdir(path.dirname(dir), { recursive: true });
+    } catch (e) {
+      // Datotečni sustav samo za čitanje (poslužiteljska funkcija bez oznake hostinga).
+      throw new Error(`${NO_DATABASE} Lokalna baza se ne može stvoriti u ${path.dirname(dir)}.`, { cause: e });
+    }
     client = new PGlite(dir);
   }
   const db = drizzle(client, { schema });
@@ -57,11 +66,12 @@ async function create(): Promise<Db> {
 
 /** Koji pogon baze radi: pravi Postgres ili ugrađeni PGlite (razvoj i testovi). */
 export function dbDriver(): "postgres" | "pglite" {
-  return process.env.DATABASE_URL ? "postgres" : "pglite";
+  return databaseUrl() ? "postgres" : "pglite";
 }
 
 export function getDb(): Promise<Db> {
-  const h = holder.__visendaDb!;
+  // Na Cloudflareu veza pripada zahtjevu, a drugdje cijelom procesu.
+  const h: Holder = currentDbScope() ?? holder.__visendaDb!;
   h.promise ??= create().catch((e) => {
     h.promise = undefined;
     throw e;

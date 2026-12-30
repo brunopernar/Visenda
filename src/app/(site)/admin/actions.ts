@@ -7,6 +7,7 @@ import { after } from "next/server";
 import { actorLabel, clearUserCookies, isAdmin, requireAdmin } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { baseUrl } from "@/lib/base-url";
+import { clientIp } from "@/lib/platform";
 import { allow } from "@/lib/ratelimit";
 import { adminPassword, isProd } from "@/lib/config";
 import { approveRequest, ingestEmail, processMessage, rejectRequest } from "@/lib/pipeline";
@@ -20,7 +21,7 @@ const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
  */
 export async function loginAction(form: FormData): Promise<void> {
   const h = await headers();
-  const ip = (h.get("x-nf-client-connection-ip") ?? h.get("x-forwarded-for") ?? "lokalno").split(",")[0].trim();
+  const ip = clientIp(h);
   if (!(await allow(`admin-lozinka:${ip}`, 8, 600)) || !(await allow("admin-lozinka:svi", 40, 3600))) redirect("/admin/prijava?greska=previse");
   const expected = adminPassword();
   const given = str(form, "lozinka");

@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { baseUrlFromRequest } from "@/lib/base-url";
 import { isProd } from "@/lib/config";
 import { beginLogin, googleConfigured, STATE_COOKIE } from "@/lib/google";
+import { clientIp } from "@/lib/platform";
 import { allow } from "@/lib/ratelimit";
 import { safeNext } from "@/lib/session";
 
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
   const next = safeNext(url.searchParams.get("next"));
   const origin = baseUrlFromRequest(request);
   if (!googleConfigured()) return Response.redirect(`${origin}/prijava?greska=nije-postavljeno&next=${encodeURIComponent(next)}`, 302);
-  const ip = (request.headers.get("x-nf-client-connection-ip") ?? request.headers.get("x-forwarded-for") ?? "lokalno").split(",")[0].trim();
+  const ip = clientIp(request.headers);
   if (!(await allow(`prijava:${ip}`, 30, 600))) return Response.redirect(`${origin}/prijava?greska=previse`, 302);
 
   const { url: target, cookie } = beginLogin(`${origin}/api/auth/google/callback`, { next, action: safeAction(url.searchParams.get("akcija")) });
